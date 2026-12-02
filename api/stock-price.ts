@@ -8,8 +8,8 @@ export interface StockNewsItem {
 
 async function fetchLatestStockNews(symbol: string): Promise<StockNewsItem[]> {
   try {
-    const q1 = encodeURIComponent(`"${symbol}" (chứng khoán OR cổ phiếu) when:7d`);
-    const q2 = encodeURIComponent(`"${symbol}" ("kết quả kinh doanh" OR "lợi nhuận" OR "doanh thu" OR "báo cáo tài chính" OR "quý")`);
+    const q1 = encodeURIComponent(`"${symbol}" (chứng khoán OR cổ phiếu) when:30d`);
+    const q2 = encodeURIComponent(`"${symbol}" ("kết quả kinh doanh" OR "lợi nhuận" OR "doanh thu" OR "báo cáo tài chính" OR "quý") when:30d`);
 
     const [res1, res2] = await Promise.all([
       fetch(`https://news.google.com/rss/search?q=${q1}&hl=vi&gl=VN&ceid=VN:vi`).catch(() => null),
@@ -17,15 +17,19 @@ async function fetchLatestStockNews(symbol: string): Promise<StockNewsItem[]> {
     ]);
 
     const tickerRegex = new RegExp(`\\b${symbol}\\b`, 'i');
+    const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
 
-    const parseXml = async (res: any) => {
+    type DatedStockNewsItem = StockNewsItem & { _pubTs: number };
+
+    const parseXml = async (res: any): Promise<DatedStockNewsItem[]> => {
       if (!res || !res.ok) return [];
       const xml = await res.text();
-      const items: StockNewsItem[] = [];
+      const items: DatedStockNewsItem[] = [];
       const itemRegex = /<item>[\s\S]*?<title>(.*?)<\/title>[\s\S]*?<link>(.*?)<\/link>[\s\S]*?<pubDate>(.*?)<\/pubDate>(?:[\s\S]*?<source[^>]*>(.*?)<\/source>)?/g;
       
       let match;
-      while ((match = itemRegex.exec(xml)) !== null && items.length < 5) {
+      while ((match = itemRegex.exec(xml)) !== null && items.length < 10) {
         let rawTitle = (match[1] || '').replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim();
         
         // BẮT BUỘC: Tiêu đề bài báo phải chứa chính xác mã cổ phiếu ${symbol}
@@ -35,6 +39,17 @@ async function fetchLatestStockNews(symbol: string): Promise<StockNewsItem[]> {
 
         const link = (match[2] || '').trim();
         const rawDate = (match[3] || '').trim();
+        const pubTime = new Date(rawDate);
+
+        // TUYỆT ĐỐI không lấy tin không rõ ngày hoặc xa hơn 30 ngày
+        if (!rawDate || isNaN(pubTime.getTime())) {
+          continue;
+        }
+        const diffMs = nowMs - pubTime.getTime();
+        if (diffMs > MAX_AGE_MS) {
+          continue;
+        }
+
         let source = (match[4] || '').replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim();
 
         if (!source && rawTitle.includes(' - ')) {
@@ -44,23 +59,21 @@ async function fetchLatestStockNews(symbol: string): Promise<StockNewsItem[]> {
         }
 
         let formattedTime = 'Gần đây';
-        try {
-          const pubTime = new Date(rawDate);
-          const diffHours = Math.round((Date.now() - pubTime.getTime()) / (1000 * 3600));
-          if (diffHours < 24) {
-            formattedTime = diffHours <= 1 ? 'Vừa xong' : `${diffHours} giờ trước`;
-          } else {
-            const diffDays = Math.round(diffHours / 24);
-            formattedTime = `${diffDays} ngày trước`;
-          }
-        } catch (e) {}
+        const diffHours = Math.max(0, Math.round(diffMs / (1000 * 3600)));
+        if (diffHours < 24) {
+          formattedTime = diffHours <= 1 ? 'Vừa xong' : `${diffHours} giờ trước`;
+        } else {
+          const diffDays = Math.min(30, Math.max(1, Math.floor(diffMs / (1000 * 86400))));
+          formattedTime = `${diffDays} ngày trước`;
+        }
 
         items.push({
           title: rawTitle,
           url: link,
           link: link,
           publisher: source || 'Tin tức tài chính',
-          time: formattedTime
+          time: formattedTime,
+          _pubTs: pubTime.getTime()
         });
       }
       return items;
@@ -68,9 +81,9 @@ async function fetchLatestStockNews(symbol: string): Promise<StockNewsItem[]> {
 
     const [items1, items2] = await Promise.all([parseXml(res1), parseXml(res2)]);
     
-    // Ghép và lọc trùng lặp
+    // Ghép, lọc trùng lặp và sắp xếp mới nhất trước
     const seen = new Set<string>();
-    const merged: StockNewsItem[] = [];
+    const merged: DatedStockNewsItem[] = [];
     for (const item of [...items1, ...items2]) {
       const key = item.title.toLowerCase().substring(0, 30);
       if (!seen.has(key)) {
@@ -79,7 +92,8 @@ async function fetchLatestStockNews(symbol: string): Promise<StockNewsItem[]> {
       }
     }
 
-    return merged.slice(0, 7);
+    merged.sort((a, b) => b._pubTs - a._pubTs);
+    return merged.slice(0, 7).map(({ _pubTs, ...rest }) => rest);
   } catch (err) {
     console.warn(`Could not fetch news for ${symbol}:`, err);
     return [];

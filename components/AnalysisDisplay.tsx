@@ -339,9 +339,9 @@ export const AnalysisDisplay: React.FC<AnalysisDisplayProps> = ({ analysis, tick
            </AnalysisSection>
         )}
         
-        {Array.isArray(analysis.news) && analysis.news.length > 0 && (
-          <div data-pdf-ignore="true">
-            <AnalysisSection title="Tin tức & Sự kiện liên quan (7 ngày gần nhất)" icon={<NewspaperIcon className="w-6 h-6 text-cyan-400" />}>
+        <div data-pdf-ignore="true">
+          <AnalysisSection title="Tin tức & Sự kiện liên quan (30 ngày gần nhất)" icon={<NewspaperIcon className="w-6 h-6 text-cyan-400" />}>
+            {Array.isArray(analysis.news) && analysis.news.length > 0 ? (
               <ul className="space-y-3">
                 {analysis.news.map((item, index) => (
                   <li key={index} className="p-3 rounded-xl bg-gray-900/50 border border-gray-700/60 hover:border-cyan-500/50 transition-all">
@@ -376,9 +376,13 @@ export const AnalysisDisplay: React.FC<AnalysisDisplayProps> = ({ analysis, tick
                   </li>
                 ))}
               </ul>
-            </AnalysisSection>
-          </div>
-        )}
+            ) : (
+              <div className="p-4 rounded-xl bg-gray-900/40 border border-gray-700/60 text-sm text-gray-400 italic">
+                Không có thông tin gì trong vòng 30 ngày gần đây
+              </div>
+            )}
+          </AnalysisSection>
+        </div>
 
 
       </div>

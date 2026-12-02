@@ -61,6 +61,97 @@ export function formatToMarkdownString(data: any): string {
     return String(data);
 }
 
+export const isNewsWithinDays = (rawTime?: string, maxDays = 30): boolean => {
+    if (!rawTime || typeof rawTime !== 'string') return false;
+    const t = rawTime.trim().toLowerCase();
+    if (!t) return false;
+
+    if (
+        t.includes('vừa xong') ||
+        t.includes('just now') ||
+        t.includes('hôm nay') ||
+        t.includes('hôm qua') ||
+        t.includes('today') ||
+        t.includes('yesterday') ||
+        t.includes('mới nhất') ||
+        /\d+\s*(phút|giờ|min|mins|minute|minutes|hour|hours|hr|hrs)(?:\s|$)/i.test(t)
+    ) {
+        return true;
+    }
+
+    const dayMatch = t.match(/(\d+)\s*(?:ngày|ngay|days?|d)(?:\s|$)/i);
+    if (dayMatch) {
+        const days = parseInt(dayMatch[1], 10);
+        return !isNaN(days) && days >= 0 && days <= maxDays;
+    }
+
+    const weekMatch = t.match(/(\d+)\s*(?:tuần|tuan|weeks?|w)(?:\s|$)/i);
+    if (weekMatch) {
+        const weeks = parseInt(weekMatch[1], 10);
+        return !isNaN(weeks) && weeks >= 0 && weeks * 7 <= maxDays;
+    }
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const maxDiffMs = maxDays * 24 * 60 * 60 * 1000;
+
+    const isoMatch = t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (isoMatch) {
+        const d = new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+        if (!isNaN(d.getTime())) {
+            const diff = todayStart - d.getTime();
+            return diff >= -86400000 && diff <= maxDiffMs;
+        }
+    }
+
+    const dmyMatch = t.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+    if (dmyMatch) {
+        const d = new Date(parseInt(dmyMatch[3], 10), parseInt(dmyMatch[2], 10) - 1, parseInt(dmyMatch[1], 10));
+        if (!isNaN(d.getTime())) {
+            const diff = todayStart - d.getTime();
+            return diff >= -86400000 && diff <= maxDiffMs;
+        }
+    }
+
+    const viDateMatch = t.match(/ngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})(?:\s*năm\s*(\d{4}))?/i);
+    if (viDateMatch) {
+        const day = parseInt(viDateMatch[1], 10);
+        const month = parseInt(viDateMatch[2], 10) - 1;
+        let year = viDateMatch[3] ? parseInt(viDateMatch[3], 10) : now.getFullYear();
+        if (!viDateMatch[3] && month > now.getMonth() + 1) year -= 1;
+        const d = new Date(year, month, day);
+        if (!isNaN(d.getTime())) {
+            const diff = todayStart - d.getTime();
+            return diff >= -86400000 && diff <= maxDiffMs;
+        }
+    }
+
+    const dmMatch = t.match(/^(\d{1,2})[-/.](\d{1,2})$/);
+    if (dmMatch) {
+        const day = parseInt(dmMatch[1], 10);
+        const month = parseInt(dmMatch[2], 10) - 1;
+        let year = now.getFullYear();
+        if (month > now.getMonth() + 1) year -= 1;
+        const d = new Date(year, month, day);
+        if (!isNaN(d.getTime())) {
+            const diff = todayStart - d.getTime();
+            return diff >= -86400000 && diff <= maxDiffMs;
+        }
+    }
+
+    if (/(tháng|thang|năm|nam|months?|years?)/i.test(t)) {
+        return false;
+    }
+
+    const parsed = Date.parse(rawTime);
+    if (!isNaN(parsed)) {
+        const diff = Date.now() - parsed;
+        return diff >= -86400000 && diff <= maxDiffMs;
+    }
+
+    return false;
+};
+
 export const normalizeNewsList = (rawNews: any, _groundingSources?: GroundingSource[], contextKeyword?: string): NewsItem[] => {
     if (!Array.isArray(rawNews) || rawNews.length === 0) return [];
 
@@ -80,6 +171,9 @@ export const normalizeNewsList = (rawNews: any, _groundingSources?: GroundingSou
         }
 
         if (!title || title.length <= 5) return null;
+
+        // TUYỆT ĐỐI không lấy tin không rõ thời gian hoặc xa hơn 30 ngày
+        if (!isNewsWithinDays(time, 30)) return null;
 
         // Làm sạch tiêu đề (loại bỏ các dấu ngoặc kép thừa)
         const cleanTitle = title.replace(/["'\[\]]/g, '').trim();
@@ -540,7 +634,7 @@ export interface RealtimeStockInfo {
 export const fetchRealtimeStockInfo = async (ticker: string): Promise<RealtimeStockInfo | null> => {
   const cleanTicker = ticker.trim().toUpperCase();
 
-  // 1. Gọi qua Vercel Serverless Proxy (/api/stock-price) - Lấy Giá Live + Chỉ số & Xu hướng động 3 sàn + BCTC Simplize + Tin tức 7 ngày gần nhất
+  // 1. Gọi qua Vercel Serverless Proxy (/api/stock-price) - Lấy Giá Live + Chỉ số & Xu hướng động 3 sàn + BCTC Simplize + Tin tức 30 ngày gần nhất
   try {
     const proxyRes = await fetch(`/api/stock-price?symbol=${cleanTicker}`);
     if (proxyRes.ok) {
@@ -695,10 +789,10 @@ const generateAnalysisPrompt = (tickerSymbol: string, customPrice?: string, real
       : `Dựa trên định giá thị trường thực tế`;
 
   const newsContext = (realtimeInfo?.news && realtimeInfo.news.length > 0)
-    ? `DANH SÁCH BÀI BÁO THỰC TẾ TRONG 7 NGÀY GẦN NHẤT:
+    ? `DANH SÁCH BÀI BÁO THỰC TẾ TRONG 30 NGÀY GẦN NHẤT:
 ${realtimeInfo.news.map((n, i) => `${i + 1}. "${n.title}" (Nguồn: ${n.publisher}, Thời gian: ${n.time})`).join('\n')}
 BẮT BUỘC: Bạn PHẢI sử dụng và trích xuất các bài báo trong danh sách thực tế trên để điền vào trường "news".`
-    : `YÊU CẦU TIN TỨC: CHỈ lấy tin tức TRỰC TIẾP trong 7 ngày gần đây. Nếu không có tin trong 7 ngày, trả về "news": [].`;
+    : `YÊU CẦU TIN TỨC: CHỈ lấy tin tức TRỰC TIẾP trong tối đa 30 ngày gần nhất (tuyệt đối KHÔNG lấy tin xa hơn 30 ngày). Nếu trong vòng 30 ngày không có thông tin gì, trả về "news": [].`;
 
   const vm = realtimeInfo?.financialStatements?.valuationMetrics;
   const valuationContext = vm ? `
@@ -887,7 +981,7 @@ const sendChatWithToolFallback = async (
   ai: GoogleGenAI,
   message: string,
   systemInstruction: string
-): Promise<{ response: GenerateContentResponse; chat: Chat }> => {
+): Promise<{ response: GenerateContentResponse; chat: Chat; usedSearch: boolean }> => {
   let lastError: any = null;
 
   // 1. Thử gọi với Google Search Grounding tool trước
@@ -912,7 +1006,7 @@ const sendChatWithToolFallback = async (
       
       const text = response.text || '';
       if (text.trim()) {
-        return { response, chat };
+        return { response, chat, usedSearch: true };
       }
     } catch (err: any) {
       console.warn(`[Grounding Tool] Model ${modelName} encountered error:`, err?.message || err);
@@ -944,7 +1038,7 @@ const sendChatWithToolFallback = async (
       
       const text = response.text || '';
       if (text.trim()) {
-        return { response, chat };
+        return { response, chat, usedSearch: false };
       }
     } catch (err: any) {
       console.warn(`[Direct Fallback] Model ${modelName} encountered error:`, err?.message || err);
@@ -966,7 +1060,7 @@ const fetchStockAnalysisInternal = async (tickerSymbol: string, customPrice?: st
 
   return await executeWithKeyFallback(async (ai) => {
     const systemInstruction = `Bạn là trợ lý phân tích chứng khoán chuyên nghiệp. Trả lời bằng tiếng Việt và BẮT BUỘC trả về đúng cấu trúc JSON trong khối \`\`\`json ... \`\`\`.`;
-    const { response, chat } = await sendChatWithToolFallback(
+    const { response, chat, usedSearch } = await sendChatWithToolFallback(
       ai,
       generateAnalysisPrompt(tickerSymbol, customPrice, realtimeInfo),
       systemInstruction
@@ -981,6 +1075,12 @@ const fetchStockAnalysisInternal = async (tickerSymbol: string, customPrice?: st
       throw new Error(`Bản phân tích mã "${tickerSymbol}" chưa hoàn chỉnh. Đang tự động kết nối lại...`);
     }
     const groundingSources = extractGroundingSources(response);
+    const verifiedRealtimeNews = Array.isArray(realtimeInfo?.news)
+      ? realtimeInfo.news.filter(n => isNewsWithinDays(n.time, 30))
+      : null;
+    const resolvedNews = (verifiedRealtimeNews && verifiedRealtimeNews.length > 0)
+      ? verifiedRealtimeNews
+      : (usedSearch ? normalizeNewsList(parsedData.news, groundingSources, tickerSymbol) : []);
 
     const finalResult: AnalysisResult = {
       ...parsedData,
@@ -999,9 +1099,7 @@ const fetchStockAnalysisInternal = async (tickerSymbol: string, customPrice?: st
       },
       stockSentiment: { ...parsedData.stockSentiment, summary: markdownToHtml(parsedData.stockSentiment?.summary) },
       recommendation: { ...parsedData.recommendation, details: markdownToHtml(parsedData.recommendation?.details) },
-      news: (realtimeInfo?.news && realtimeInfo.news.length > 0) 
-        ? realtimeInfo.news 
-        : normalizeNewsList(parsedData.news, groundingSources, tickerSymbol),
+      news: resolvedNews,
       groundingSources
     };
 
@@ -1043,7 +1141,7 @@ QUY TẮC BẮT BUỘC:
 3. Phần "fundamental" BẮT BUỘC trích dẫn chính xác các con số doanh thu, LNST, biên lãi trong Bảng BCTC thực tế được cung cấp ở trên của cả 2 mã.
 4. Toàn bộ mức giá mục tiêu trong "targetPrices" của cả 2 mã BẮT BUỘC phải được tính toán dựa trên mức giá thực tế này.
 
-YÊU CẦU TIN TỨC: CHỈ lấy 5-7 tin tức TRỰC TIẾP đề cập đến "${ticker1}" hoặc "${ticker2}" trong 7 ngày gần đây. Nếu không tìm thấy, trả về "news": [].
+YÊU CẦU TIN TỨC: CHỈ lấy tối đa 5-7 tin tức TRỰC TIẾP đề cập đến "${ticker1}" hoặc "${ticker2}" trong tối đa 30 ngày gần nhất (tuyệt đối KHÔNG lấy tin xa hơn 30 ngày). Nếu trong vòng 30 ngày không tìm thấy, trả về "news": [].
 
 BẮT BUỘC trả về JSON theo đúng cấu trúc sau:
 {
@@ -1102,11 +1200,11 @@ BẮT BUỘC trả về JSON theo đúng cấu trúc sau:
   },
   "forumSentiment": "markdown tổng hợp tâm lý F319/diễn đàn về cả 2 mã",
   "news": [
-    { "title": "Tiêu đề tin tức trong 7 ngày", "publisher": "Vietstock", "time": "Hôm qua" }
+    { "title": "Tiêu đề tin tức trong 30 ngày", "publisher": "Vietstock", "time": "Hôm qua" }
   ]
 }`;
 
-    const { response, chat } = await sendChatWithToolFallback(ai, prompt, systemInstruction);
+    const { response, chat, usedSearch } = await sendChatWithToolFallback(ai, prompt, systemInstruction);
 
     const parsedData = parseJsonResponse(response.text);
     const groundingSources = extractGroundingSources(response);
@@ -1162,6 +1260,9 @@ BẮT BUỘC trả về JSON theo đúng cấu trúc sau:
         };
     };
 
+    const rssComparisonNews = [...(realtime1?.news || []), ...(realtime2?.news || [])].filter(n => isNewsWithinDays(n.time, 30));
+    const searchComparisonNews = usedSearch ? normalizeNewsList(parsedData.news, groundingSources, `${ticker1} vs ${ticker2}`) : [];
+
     const finalResult: ComparisonResult = {
         assumedDate: parsedData.assumedDate || formattedDate,
         ticker1: processTicker(parsedData.ticker1, ticker1),
@@ -1173,7 +1274,7 @@ BẮT BUỘC trả về JSON theo đúng cấu trúc sau:
             summaryText: markdownToHtml(formatToMarkdownString(parsedData.comparativeSummary?.summaryText || 'Đang cập nhật tổng kết đối đầu.')),
         },
         forumSentiment: markdownToHtml(formatToMarkdownString(parsedData.forumSentiment)),
-        news: normalizeNewsList(parsedData.news, groundingSources, `${ticker1} vs ${ticker2}`),
+        news: searchComparisonNews.length > 0 ? searchComparisonNews : rssComparisonNews.slice(0, 7),
         groundingSources
     };
 
@@ -1204,7 +1305,7 @@ QUY TẮC BẮT BUỘC VỀ BỐI CẢNH & DÒNG TIỀN:
 - TẤT CẢ CÁC THÔNG TIN VỀ CHÍNH SÁCH, VĂN BẢN QUY PHẠM PHÁP LUẬT VÀ DỰ ÁN CÔNG NGHỆ BẮT BUỘC PHẢI DỰA TRÊN THỰC TẾ ĐANG VẬN HÀNH THỜI ĐIỂM HIỆN TẠI (thông qua Google Search), TUYỆT ĐỐI KHÔNG LẤY CÁC KỲ VỌNG LỖI THỜI ĐÃ BỊ HOÃN/THAY THẾ TRONG QUÁ KHỨ!
 
 YÊU CẦU CỔ PHIẾU NỔI BẬT: BẮT BUỘC chọn lọc từ 3 đến 4 cổ phiếu đầu ngành/dẫn dắt tiêu biểu nhất (ví dụ ngành Chứng khoán: SSI, VND, HCM, VCI, TCBS; Thép: HPG, HSG, NKG; Ngân hàng: VCB, TCB, MBB, ACB; Bất động sản: VHM, KDH, NLG; Bán lẻ: MWG, FRT, PNJ...).
-YÊU CẦU TIN TỨC: CHỈ lấy tin tức TRỰC TIẾP nói về ngành "${industryInput}" hoặc các doanh nghiệp lớn trong ngành trong 7 ngày gần đây. Nếu không tìm thấy, trả về "news": [].
+YÊU CẦU TIN TỨC: CHỈ lấy tin tức TRỰC TIẾP nói về ngành "${industryInput}" hoặc các doanh nghiệp lớn trong ngành trong tối đa 30 ngày gần nhất (tuyệt đối KHÔNG lấy tin xa hơn 30 ngày). Nếu trong vòng 30 ngày không tìm thấy, trả về "news": [].
 
 Trả về JSON cấu trúc:
 {
@@ -1230,7 +1331,7 @@ Trả về JSON cấu trúc:
   ]
 }`;
 
-    const { response, chat } = await sendChatWithToolFallback(ai, prompt, systemInstruction);
+    const { response, chat, usedSearch } = await sendChatWithToolFallback(ai, prompt, systemInstruction);
 
     const parsedData = parseJsonResponse(response.text);
     const groundingSources = extractGroundingSources(response);
@@ -1316,7 +1417,7 @@ Trả về JSON cấu trúc:
           liquidity: stripCitations(parsedData.marketSentiment?.liquidity),
         },
         topStocks: enrichedStocksList,
-        news: normalizeNewsList(parsedData.news, groundingSources, industryInput),
+        news: usedSearch ? normalizeNewsList(parsedData.news, groundingSources, industryInput) : [],
         groundingSources
     };
 
@@ -1342,7 +1443,7 @@ YÊU CẦU PHÂN TÍCH CHỈ SỐ:
   + shortTerm: { "value": số điểm (ví dụ 1300), "label": "1.300 điểm (Kháng cự ngắn hạn...)" }
   + midTerm: { "value": số điểm (ví dụ 1350), "label": "1.350 điểm (Kỳ vọng sóng nâng hạng...)" }
   + longTerm: { "value": số điểm (ví dụ 1450), "label": "1.450 điểm (Định giá P/E mục tiêu...)" }
-- "news": 5-7 tin tức vĩ mô/thị trường nóng nhất trong 7 ngày gần nhất.
+- "news": 5-7 tin tức vĩ mô/thị trường nóng nhất trong tối đa 30 ngày gần nhất (tuyệt đối KHÔNG lấy tin xa hơn 30 ngày). Nếu không có, trả về [].
 Trả về JSON cấu trúc:
 {
   "assumedDate": "${formattedDate}",
@@ -1357,7 +1458,7 @@ Trả về JSON cấu trúc:
     "longTerm": { "value": 1450, "label": "1.450 điểm" } 
   },
   "news": [
-    { "title": "Tiêu đề tin tức thị trường trong 7 ngày", "publisher": "VnEconomy", "time": "Hôm qua" }
+    { "title": "Tiêu đề tin tức thị trường trong 30 ngày", "publisher": "VnEconomy", "time": "Hôm qua" }
   ]
 }
 Ghi chú: "targetPrices" phải có "value" là số nguyên (số điểm) và "label" là chuỗi mô tả kèm lý do súc tích.`;
@@ -1366,7 +1467,7 @@ Ghi chú: "targetPrices" phải có "value" là số nguyên (số điểm) và 
 const fetchIndexAnalysisInternal = async (indexSymbol: string): Promise<{ result: AnalysisResult; chat: Chat }> => {
   return await executeWithKeyFallback(async (ai) => {
     const systemInstruction = `Bạn là chuyên gia phân tích thị trường chứng khoán Việt Nam cao cấp. Trả lời bằng tiếng Việt và BẮT BUỘC trả về đúng cấu trúc JSON trong khối \`\`\`json ... \`\`\`.`;
-    const { response, chat } = await sendChatWithToolFallback(
+    const { response, chat, usedSearch } = await sendChatWithToolFallback(
       ai,
       generateIndexAnalysisPrompt(indexSymbol),
       systemInstruction
@@ -1391,7 +1492,7 @@ const fetchIndexAnalysisInternal = async (indexSymbol: string): Promise<{ result
       },
       stockSentiment: { ...parsedData.stockSentiment, summary: markdownToHtml(formatToMarkdownString(parsedData.stockSentiment?.summary)) },
       recommendation: { ...parsedData.recommendation, details: markdownToHtml(formatToMarkdownString(parsedData.recommendation?.details)) },
-      news: normalizeNewsList(parsedData.news, groundingSources, indexSymbol),
+      news: usedSearch ? normalizeNewsList(parsedData.news, groundingSources, indexSymbol) : [],
       groundingSources
     };
 

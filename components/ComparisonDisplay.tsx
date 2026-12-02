@@ -280,12 +280,12 @@ export const ComparisonDisplay: React.FC<{ comparison: ComparisonResult }> = ({ 
         <ComparisonSection title="Phân tích Kỹ thuật" icon={<ChartBarIcon className="w-6 h-6 text-green-400" />} content1={ticker1.analysis.technical} content2={ticker2.analysis.technical} />
       </div>
 
-      {Array.isArray(news) && news.length > 0 && (
-        <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-6" data-pdf-ignore="true">
-          <h3 className="text-xl font-bold text-gray-100 flex items-center gap-4 mb-4">
-            <NewspaperIcon className="w-7 h-7 text-cyan-400" />
-            Tin tức liên quan ({ticker1.symbol} & {ticker2.symbol}) (7 ngày gần nhất)
-          </h3>
+      <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-6" data-pdf-ignore="true">
+        <h3 className="text-xl font-bold text-gray-100 flex items-center gap-4 mb-4">
+          <NewspaperIcon className="w-7 h-7 text-cyan-400" />
+          Tin tức liên quan ({ticker1.symbol} & {ticker2.symbol}) (30 ngày gần nhất)
+        </h3>
+        {Array.isArray(news) && news.length > 0 ? (
           <ul className="space-y-3">
             {news.slice(0, 7).map((item, index) => (
               <li key={index} className="p-3 rounded-xl bg-gray-900/50 border border-gray-700/60 hover:border-cyan-500/50 transition-all">
@@ -320,8 +320,12 @@ export const ComparisonDisplay: React.FC<{ comparison: ComparisonResult }> = ({ 
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        ) : (
+          <div className="p-4 rounded-xl bg-gray-900/40 border border-gray-700/60 text-sm text-gray-400 italic">
+            Không có thông tin gì trong vòng 30 ngày gần đây
+          </div>
+        )}
+      </div>
 
 
     </div>
